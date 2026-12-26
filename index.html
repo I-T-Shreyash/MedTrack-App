@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MedTrack · Medical Distribution Management</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--blue:#0b5ed7;--teal:#14b8a6;--ink:#0f172a;--mute:#64748b;--line:#e2e8f0;--bg:#f1f6fb;--red:#dc2626;--green:#16a34a}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:14px}
+.top{background:linear-gradient(90deg,var(--blue),var(--teal));color:#fff;padding:12px 22px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.brand{display:flex;align-items:center;gap:12px}
+.brand img{height:46px;background:#fff;border-radius:10px;padding:3px}
+.brand b{font-size:20px}.brand small{display:block;opacity:.9;font-size:10px;letter-spacing:.6px}
+.top .link{color:#fff;margin-left:14px;font-weight:600;cursor:pointer;text-decoration:underline}
+main{padding:20px;max-width:1500px;margin:auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:18px;box-shadow:0 4px 14px rgba(15,23,42,.05)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px}
+.stat{background:#fff;border-radius:14px;padding:16px;border-left:5px solid var(--blue);box-shadow:0 4px 14px rgba(15,23,42,.05)}
+.stat b{font-size:26px;display:block}.stat span{color:var(--mute)}
+table{width:100%;border-collapse:collapse}
+th,td{padding:9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:13px}
+th{background:#f8fbff;color:var(--mute);font-weight:600;white-space:nowrap}
+tr.late td{background:#fef2f2}
+.red{color:var(--red);font-weight:700}.ok{color:var(--green);font-weight:700}.muted{color:var(--mute);font-size:12px}
+.pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600;background:#e0f2fe;color:#075985}
+.pill.rej{background:#fee2e2;color:#991b1b}.pill.del{background:#dcfce7;color:#166534}
+input,select,textarea{padding:8px 10px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;margin:2px}
+label{font-weight:600;color:var(--mute);font-size:12px;display:block;margin-top:8px}
+.wide{width:100%}
+.btn{display:inline-block;border:0;border-radius:9px;padding:8px 12px;font-weight:600;cursor:pointer;color:#fff;background:var(--blue);margin:3px 2px;font-size:12px}
+.btn.teal{background:var(--teal)}.btn.red{background:var(--red)}.btn.grey{background:#64748b}
+.mark{border:2px solid var(--line);background:#fff;color:var(--ink);padding:3px 9px;border-radius:8px;cursor:pointer;font-weight:700}
+.mark.on-ok{background:#dcfce7;border-color:var(--green);color:var(--green)}
+.mark.on-bad{background:#fee2e2;border-color:var(--red);color:var(--red)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+@media(max-width:800px){.grid2{grid-template-columns:1fr}}
+.login{max-width:400px;margin:50px auto}
+.login h3{text-align:center}
+.logo-big{display:block;margin:0 auto;width:260px;max-width:100%}
+#flash{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 18px;border-radius:10px;display:none;z-index:99;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+</style></head><body>
+<div id="top"></div>
+<div id="flash"></div>
+<main id="app"></main>
+
+<script>
+/* ---------- constants ---------- */
+const logo = (size = 46) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${size}" height="${size}" role="img" aria-label="MedTrack logo">
+  <defs><linearGradient id="mtg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b5ed7"/><stop offset="1" stop-color="#14b8a6"/></linearGradient></defs>
+  <rect width="100" height="100" rx="20" fill="#fff"/>
+  <path d="M38 8h24a6 6 0 0 1 6 6v18h18a6 6 0 0 1 6 6v24a6 6 0 0 1-6 6H68v18a6 6 0 0 1-6 6H38a6 6 0 0 1-6-6V68H14a6 6 0 0 1-6-6V38a6 6 0 0 1 6-6h18V14a6 6 0 0 1 6-6z" fill="url(#mtg)"/>
+  <path d="M50 27c-8 0-13 5.5-13 12.5C37 50 50 66 50 66s13-16 13-26.5C63 32.5 58 27 50 27z" fill="#fff"/>
+  <circle cx="50" cy="40" r="5" fill="#0b5ed7"/></svg>`;
+const KEY = "medtrack-html-v1";
+const ROLES = {
+  sales: ["Sales team", 6], account: ["Account", 1], store: ["Store", 1],
+  dispatch: ["Delivery/Dispatch", 1], courier: ["Responsible person/Courier", 1]
+};
+const STEPS = ["account", "store", "dispatch", "courier"];
+const STAGE_NAME = { account: "Account check", store: "Store", dispatch: "Dispatch",
+  courier: "Final", delivered: "Delivered", rejected: "Not available" };
+const ACT = { avail_yes: "account", avail_no: "account", scan_ok: "sales", scan_bad: "sales",
+  marker_ok: "sales", marker_bad: "sales", store_done: "store", dispatch_done: "dispatch", courier_done: "courier" };
+const NEEDS_STAGE = { avail_yes: "account", avail_no: "account", store_done: "store",
+  dispatch_done: "dispatch", courier_done: "courier" };
+
+/* ---------- state ---------- */
+let db = null, view = "dash", editing = null, flashTimer = null;
+
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const val = id => ($(id) ? $(id).value : "");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = x => { const n = parseFloat(x); return isNaN(n) ? 0 : n; };
+const money = n => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const today = () => new Date().toISOString().slice(0, 10);
+const nowStr = () => new Date().toLocaleString("en-IN");
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const roleLabel = r => r === "admin" ? "Admin" : ROLES[r][0];
+const me = () => db.users.find(u => u.id === db.session);
+const tickTxt = v => v === "ok" ? "Tick" : v === "bad" ? "Wrong" : "";
+function fmtSurgery(s) {
+  if (!s) return "";
+  const d = new Date(s.replace(" ", "T"));
+  return isNaN(d) ? s : d.toLocaleString("en-IN", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function flash(m) {
+  const f = $("flash");
+  f.textContent = m; f.style.display = "block";
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => f.style.display = "none", 4000);
+}
+function log(o, who, action) { db.log.push({ orderId: o.id, who, action, at: nowStr() }); }
+function courierOf(id) {
+  const l = db.log.filter(x => x.orderId === id && x.action === "Delivered").pop();
+  return l ? l.who : "";
+}
+function load() {
+  try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
+  if (!db) db = { users: [{ id: 1, name: "Akash Patel", role: "admin", userId: "Akash.Patel@CatalystBiomedical", pw: "AkashPatel@123" }],
+                  orders: [], log: [], seq: 0, uid: 1, session: null };
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  catch (e) { flash("Could not save data in this browser."); }
+}
+function go(v, id) { view = v; editing = id ?? null; render(); }
+
+/* ---------- login ---------- */
+function login() {
+  const u = db.users.find(x => x.userId === val("lid").trim() && x.pw === val("lpw"));
+  if (!u) { $("lerr").textContent = "Invalid User ID or Password."; return; }
+  db.session = u.id; save(); view = "dash"; render();
+}
+function logout() { db.session = null; save(); render(); }
+
+/* ---------- render ---------- */
+function render() {
+  const u = me();
+  if (!u) {
+    $("top").innerHTML = "";
+    $("app").innerHTML = `<div class="card login">
+      <div style="text-align:center">${logo(120)}</div>
+      <h3 style="margin:10px 0 18px">Sign in</h3>
+      <label>User ID</label><input id="lid" class="wide" autofocus>
+      <label>Password</label><input id="lpw" type="password" class="wide" onkeydown="if(event.key==='Enter')login()">
+      <p><button class="btn" style="width:100%;padding:12px" onclick="login()">Login</button></p>
+      <div id="lerr" class="red"></div></div>`;
+    return;
+  }
+  if (view === "users" && u.role !== "admin") view = "dash";
+  if ((view === "new" || view === "edit") && u.role !== "sales") view = "dash";
+  $("top").innerHTML = `<div class="top"><div class="brand">${logo(46)}
+    <div><b>MedTrack</b><small>MEDICAL DISTRIBUTION MANAGEMENT</small></div></div>
+    <div>${esc(u.name)} · ${roleLabel(u.role)}
+      <span class="link" onclick="go('dash')">Dashboard</span>
+      ${u.role === "sales" ? `<span class="link" onclick="go('new')">New Order</span>` : ""}
+      ${u.role === "admin" ? `<span class="link" onclick="go('users')">Worker IDs</span>` : ""}
+      <span class="link" onclick="logout()">Logout</span></div></div>`;
+  let body;
+  if (view === "new") body = orderForm(null);
+  else if (view === "edit") body = orderForm(db.orders.find(o => o.id === editing) || null);
+  else if (view === "users") body = usersView();
+  else body = dashView(u);
+  $("app").innerHTML = `<main style="padding:20px;max-width:1500px;margin:auto">${body}</main>`;
+}
+
+/* ---------- dashboard ---------- */
+const shape = o => {
+  const s = o.stage;
+  const idx = STEPS.includes(s) ? STEPS.indexOf(s) : (s === "delivered" ? 4 : -1);
+  const st = {};
+  STEPS.forEach((k, i) => st[k] = s === "rejected" ? "na" : i < idx ? "done" : i === idx ? "pending" : "future");
+  return { ...o, st, late: o.orderDay < today() && s !== "delivered" && s !== "rejected" };
+};
+function cellHtml(o, k, label) {
+  const s = o.st[k];
+  const who = o.owners && o.owners[k] ? `<br><span class="muted">${esc(o.owners[k].who)}</span>` : "";
+  if (s === "done") return `<span class="ok">✔ Done</span>${who}`;
+  if (s === "pending") return `<span class="red">Waiting: ${label}</span>`;
+  return `<span class="muted">—</span>`;
+}
+function tick(v) {
+  if (v === "ok") return `<span class="ok" style="font-size:18px">✔</span>`;
+  if (v === "bad") return `<span class="red" style="font-size:18px">✘</span>`;
+  return `<span class="muted">—</span>`;
+}
+function markBtns(o, f) {
+  return `<span style="white-space:nowrap">
+    <button class="mark ${o[f] === "ok" ? "on-ok" : ""}" onclick="act(${o.id},'${f}_ok')">✔</button>
+    <button class="mark ${o[f] === "bad" ? "on-bad" : ""}" onclick="act(${o.id},'${f}_bad')">✘</button></span>`;
+}
+function actionsHtml(o, u) {
+  if (u.role === "sales" && (o.stage === "account" || o.stage === "rejected"))
+    return `<button class="btn grey" onclick="go('edit',${o.id})">Edit</button>`;
+  if (u.role === "account" && o.stage === "account")
+    return `<input id="inv_${o.id}" placeholder="Invoice no." value="${esc(o.challan || "")}" style="width:110px"><br>
+      <input id="bill_${o.id}" type="number" step="0.01" placeholder="Bill ₹" style="width:90px">
+      <input id="paid_${o.id}" type="number" step="0.01" placeholder="Paid ₹" style="width:85px"><br>
+      <button class="btn teal" onclick="act(${o.id},'avail_yes')">Yes – Available</button>
+      <button class="btn red" onclick="act(${o.id},'avail_no')">No</button>`;
+  const steps = { store: ["store_done", "Items checked · Done ✔"], dispatch: ["dispatch_done", "Given to Courier · Done ✔"],
+                  };
+  if (u.role === "courier" && o.stage === "courier")
+    return `<button class="btn teal" onclick="act(${o.id},'courier_done','hospital')">Delivered To Hospital · Done ✔</button>
+      <button class="btn teal" onclick="act(${o.id},'courier_done','courier')">Delivered To Courier · Done ✔</button>`;
+  if (steps[u.role] && o.stage === u.role)
+    return `<button class="btn teal" onclick="act(${o.id},'${steps[u.role][0]}')">${steps[u.role][1]}</button>`;
+  return `<span class="muted">—</span>`;
+}
+function dashView(u) {
+  const orders = db.orders.map(shape).reverse();
+  const st = {
+    total: orders.length,
+    open: orders.filter(o => STEPS.includes(o.stage)).length,
+    delivered: orders.filter(o => o.stage === "delivered").length,
+    late: orders.filter(o => o.late).length,
+    rejected: orders.filter(o => o.stage === "rejected").length
+  };
+  const admin = u.role === "admin" ? `<div class="card"><h3>Month-end report</h3>
+    <input type="month" id="exm" value="${today().slice(0, 7)}">
+    <button class="btn teal" onclick="exportXlsx(val('exm'))">Download Excel (.xlsx)</button>
+    <p class="muted">Orders, bills, payments, deliveries and a summary for the chosen month.</p></div>` : "";
+  const rowsHtml = orders.map(o => `<tr class="${o.late ? "late" : ""}">
+    <td><b>${esc(o.orderNo)}</b><br><span class="muted">${o.orderDay}</span></td>
+    <td><b>${esc(o.doctor)}</b><br><span class="muted">${esc(o.area)}</span></td>
+    <td style="white-space:pre-line;max-width:240px">${esc(o.products)}</td>
+    <td>${fmtSurgery(o.surgery)}</td>
+    <td>${esc(o.invoice || o.challan || "—")}</td>
+    <td>${u.role === "sales" && o.stage !== "rejected" ? markBtns(o, "scan") : tick(o.scan)}</td>
+    <td>${u.role === "sales" && o.stage !== "rejected" ? markBtns(o, "marker") : tick(o.marker)}</td>
+    <td>${cellHtml(o, "account", "Account")}${o.available === "no" ? '<br><span class="red">Not available</span>' : ""}</td>
+    <td>${cellHtml(o, "store", "Store")}</td>
+    <td>${cellHtml(o, "dispatch", "Dispatch")}</td>
+    <td>${cellHtml(o, "courier", "Final")}</td>
+    <td><span class="pill ${o.stage === "rejected" ? "rej" : ""} ${o.stage === "delivered" ? "del" : ""}">${o.stage === "delivered" && o.deliveredTo ? o.deliveredTo : STAGE_NAME[o.stage]}</span>
+      ${o.late ? '<br><span class="red">Not finished on the same day</span>' : ""}</td>
+    <td>${actionsHtml(o, u)}</td></tr>`).join("")
+    || `<tr><td colspan="13" class="muted">No orders yet. Sales team can create one with “New Order”.</td></tr>`;
+  return `${admin}
+  <div class="stats">
+    <div class="stat"><b>${st.total}</b><span>Total orders</span></div>
+    <div class="stat" style="border-color:#f59e0b"><b>${st.open}</b><span>In progress</span></div>
+    <div class="stat" style="border-color:#16a34a"><b>${st.delivered}</b><span>Delivered</span></div>
+    <div class="stat" style="border-color:#dc2626"><b class="red">${st.late}</b><span>Not finished on the same day</span></div>
+    <div class="stat" style="border-color:#64748b"><b>${st.rejected}</b><span>Not available</span></div>
+  </div>
+  <div class="card" style="overflow-x:auto"><h3>Orders · Home Dashboard</h3>
+  <table><tr><th>Order</th><th>Name of Doctor</th><th>Product Required</th><th>Surgery Date &amp; Time</th>
+    <th>Challan / Invoice</th><th>Scan Sheet</th><th>Marker Pen</th><th>Account</th><th>Store</th>
+    <th>Dispatch</th><th>Final</th><th>Status</th><th>Action</th></tr>${rowsHtml}</table></div>`;
+}
+
+/* ---------- order workflow ---------- */
+function act(id, a, dest) {
+  const o = db.orders.find(x => x.id === id), u = me();
+  if (!o || !u) return;
+  if (ACT[a] !== u.role) return flash("This ID cannot do that.");
+  if (NEEDS_STAGE[a] && o.stage !== NEEDS_STAGE[a]) return flash("This order is not waiting at your stage.");
+  const prev = o.stage, who = `${u.name} (${roleLabel(u.role)})`;
+  if (a.startsWith("scan_") || a.startsWith("marker_")) {
+    if (o.stage === "rejected") return flash("Not-available orders cannot be ticked.");
+    const f = a.split("_")[0], v = a.endsWith("ok") ? "ok" : "bad";
+    o[f] = v;
+    log(o, who, `${cap(f)} marked ${v === "ok" ? "Tick" : "Wrong"}`);
+  } else if (a === "avail_no") {
+    o.stage = "rejected"; o.available = "no";
+    log(o, who, "Marked not available");
+  } else if (a === "avail_yes") {
+    const inv = (val(`inv_${id}`) || o.challan || "").trim();
+    if (!inv) return flash("Enter the invoice number before sending to Store.");
+    Object.assign(o, { stage: "store", available: "yes", invoice: inv,
+                       bill: num(val(`bill_${id}`)), paid: num(val(`paid_${id}`)) });
+    log(o, who, "Available - invoice sent to Store");
+  } else if (a === "store_done") {
+    o.stage = "dispatch"; log(o, who, "Items checked - sent to Dispatch");
+  } else if (a === "dispatch_done") {
+    o.stage = "courier"; log(o, who, "Handed over to Courier");
+  } else if (a === "courier_done") {
+    o.stage = "delivered"; o.deliveredOn = today();
+    o.deliveredTo = dest === "courier" ? "Delivered To Courier" : "Delivered To Hospital";
+    log(o, who, "Delivered");
+  }
+  if (prev !== o.stage && STEPS.includes(prev)) {
+    o.owners = o.owners || {};
+    o.owners[prev] = { who, at: nowStr() };
+  }
+  save(); render();
+}
+
+function orderForm(o) {
+  const v = k => o ? esc(o[k] || "") : "";
+  return `<div class="card" style="max-width:840px;margin:auto">
+    <h3>${o ? "Edit order" : "New order"} · Order Format</h3>
+    <div class="grid2">
+      <div><label>Name of Doctor</label><input id="f_doctor" class="wide" value="${v("doctor")}"></div>
+      <div><label>Area</label><input id="f_area" class="wide" value="${v("area")}"></div>
+      <div><label>Surgery Date &amp; Time</label><input id="f_surgery" class="wide" type="datetime-local" value="${o ? esc(o.surgery) : ""}"></div>
+      <div><label>Challan / Invoice (optional)</label><input id="f_challan" class="wide" value="${v("challan")}"></div>
+    </div>
+    <label>Products Required (one per line, e.g. Adtec Range 21.0 – 2 pcs)</label>
+    <textarea id="f_products" class="wide" rows="6">${v("products")}</textarea>
+    <p><button class="btn" onclick="saveOrder(${o ? o.id : "null"})">${o ? "Save changes" : "Send order to Account"}</button>
+      <button class="btn grey" onclick="go('dash')">Cancel</button></p>
+    <div id="ferr" class="red"></div></div>`;
+}
+
+function saveOrder(id) {
+  const f = { doctor: val("f_doctor").trim(), area: val("f_area").trim(), surgery: val("f_surgery"),
+              products: val("f_products").trim(), challan: val("f_challan").trim() };
+  if (!f.doctor || !f.area || !f.surgery || !f.products)
+    return $("ferr").textContent = "Doctor, area, surgery date & time and products are required.";
+  const u = me(), who = `${u.name} (Sales team)`;
+  if (id) {
+    const o = db.orders.find(x => x.id === id);
+    if (!o) return;
+    if (o.stage !== "account" && o.stage !== "rejected") return flash("This order can no longer be edited.");
+    Object.assign(o, f); o.stage = "account"; o.available = null;
+    log(o, who, "Order edited"); flash("Order updated.");
+  } else {
+    db.seq++;
+    const o = { id: db.seq, orderNo: "MT-" + String(db.seq).padStart(5, "0"), ...f,
+                stage: "account", orderDay: today(), createdBy: u.name, available: null,
+                invoice: "", bill: 0, paid: 0, scan: null, marker: null, deliveredOn: "", owners: {} };
+    db.orders.push(o);
+    log(o, who, "Order created");
+    flash("Order sent to Account for availability check.");
+  }
+  save(); go("dash");
+}
+
+/* ---------- admin: worker IDs ---------- */
+function usersView() {
+  const count = k => db.users.filter(u => u.role === k).length;
+  const opts = Object.entries(ROLES).map(([k, [label, max]]) =>
+    `<option value="${k}" ${count(k) >= max ? "disabled" : ""}>${label} (${count(k)}/${max} used)</option>`).join("");
+  const list = db.users.slice().sort((a, b) => a.role.localeCompare(b.role)).map(x =>
+    `<tr><td>${esc(x.name)}</td><td>${roleLabel(x.role)}</td><td>${esc(x.userId)}</td>
+     <td>${x.role === "admin" ? "" : `<button class="btn red" onclick="removeUser(${x.id})">Remove</button>`}</td></tr>`).join("");
+  return `<div class="grid2"><div class="card"><h3>Create worker ID</h3>
+    <label>First name</label><input id="u_name" class="wide">
+    <label>Profession</label><select id="u_role" class="wide">${opts}</select>
+    <label>User ID</label><input id="u_id" class="wide">
+    <label>Password (min. 6 characters)</label><input id="u_pw" type="password" class="wide">
+    <p><button class="btn" onclick="createUser()">Create ID</button></p><div id="uerr" class="red"></div>
+    <p class="muted">Limits: 6 Sales team IDs, and 1 each for Account, Store, Delivery/Dispatch and Courier.</p></div>
+    <div class="card"><h3>Worker IDs</h3>
+    <table><tr><th>Name</th><th>Profession</th><th>User ID</th><th></th></tr>${list}</table></div></div>`;
+}
+function createUser() {
+  const name = val("u_name").trim(), role = val("u_role"), uid = val("u_id").trim(), pw = val("u_pw");
+  const err = m => $("uerr").textContent = m;
+  if (!name || !uid || pw.length < 6) return err("Fill every field. The password needs at least 6 characters.");
+  if (!ROLES[role]) return err("Choose a profession.");
+  if (db.users.filter(u => u.role === role).length >= ROLES[role][1])
+    return err(`All ${ROLES[role][1]} ${ROLES[role][0]} ID(s) are already in use.`);
+  if (db.users.some(u => u.userId === uid)) return err("That User ID already exists.");
+  db.uid++;
+  db.users.push({ id: db.uid, name, role, userId: uid, pw });
+  save(); flash(`ID created for ${name} (${ROLES[role][0]}).`); render();
+}
+function removeUser(id) {
+  db.users = db.users.filter(u => !(u.id === id && u.role !== "admin"));
+  save(); flash("ID removed."); render();
+}
+
+/* ---------- admin: month-end Excel ---------- */
+function exportXlsx(m) {
+  if (typeof XLSX === "undefined") return flash("Excel library not loaded. Connect to the internet and reopen the file.");
+  if (!m) return flash("Choose a month first.");
+  const orders = db.orders.filter(o => o.orderDay.startsWith(m));
+  const deliv = db.orders.filter(o => (o.deliveredOn || "").startsWith(m));
+  const billed = orders.reduce((a, o) => a + num(o.bill), 0);
+  const paid = orders.reduce((a, o) => a + num(o.paid), 0);
+  const wb = XLSX.utils.book_new();
+  const add = (name, aoa) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), name);
+  add("Summary", [["MedTrack month-end report", m], ["Orders received", orders.length],
+    ["Available (invoiced)", orders.filter(o => o.available === "yes").length],
+    ["Not available", orders.filter(o => o.available === "no").length],
+    ["Delivered this month", deliv.length], ["Total billed (₹)", billed],
+    ["Total paid (₹)", paid], ["Balance due (₹)", billed - paid]]);
+  add("Orders", [["Order No", "Date", "Doctor", "Area", "Surgery Date & Time", "Products Required",
+    "Challan / Invoice", "Available", "Scan Sheet", "Marker Pen", "Current Stage", "Delivered On", "Created By"],
+    ...orders.map(o => [o.orderNo, o.orderDay, o.doctor, o.area, o.surgery, o.products.replace(/\n/g, "; "),
+      o.invoice || o.challan || "", o.available === "yes" ? "Yes" : o.available === "no" ? "No" : "",
+      tickTxt(o.scan), tickTxt(o.marker), o.deliveredTo || STAGE_NAME[o.stage] || "", o.deliveredOn || "", o.createdBy])]);
+  add("Bills", [["Invoice No", "Order No", "Date", "Doctor", "Bill (₹)", "Paid (₹)", "Balance (₹)"],
+    ...orders.filter(o => o.invoice).map(o => [o.invoice, o.orderNo, o.orderDay, o.doctor,
+      num(o.bill), num(o.paid), num(o.bill) - num(o.paid)])]);
+  add("Payments", [["Order No", "Invoice No", "Date", "Doctor", "Amount Paid (₹)"],
+    ...orders.filter(o => num(o.paid) > 0).map(o => [o.orderNo, o.invoice, o.orderDay, o.doctor, num(o.paid)])]);
+  add("Deliveries", [["Order No", "Doctor", "Area", "Surgery Date & Time", "Delivered On", "Final Status", "Courier"],
+    ...deliv.map(o => [o.orderNo, o.doctor, o.area, o.surgery, o.deliveredOn, o.deliveredTo || "", courierOf(o.id)])]);
+  XLSX.writeFile(wb, `MedTrack_${m}.xlsx`);
+}
+
+/* ---------- start ---------- */
+load();
+render();
+</script>
+</body></html>
